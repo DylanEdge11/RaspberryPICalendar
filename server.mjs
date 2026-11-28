@@ -439,6 +439,55 @@ function isTimeKey(value) {
   return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
+// Photos the display could not show today, as reported by the display itself.
+// Kept in memory only: it is a diagnostic that starts fresh each day and after a restart.
+const MAX_SKIP_ENTRIES = 500;
+const displaySkips = { date: null, photos: new Map() };
+
+function currentSkips() {
+  const today = todayKey();
+  if (displaySkips.date !== today) {
+    displaySkips.date = today;
+    displaySkips.photos.clear();
+  }
+  return displaySkips;
+}
+
+// The display only says which photo failed; the Pi works out why by checking the file itself.
+async function recordDisplaySkip(photoId) {
+  if (!/^photo_[a-z0-9_]+$/i.test(String(photoId || ""))) throw httpError(400, "Invalid photo id");
+  const row = db.prepare("SELECT id, original_name, display_path FROM photos WHERE id = ?").get(photoId);
+  if (!row) return { recorded: false };
+  const fileOk = await fsp.access(safeDataPath(row.display_path)).then(() => true, () => false);
+  const skips = currentSkips();
+  const existing = skips.photos.get(row.id);
+  if (!existing && skips.photos.size >= MAX_SKIP_ENTRIES) return { recorded: false };
+  const entry = existing || { id: row.id, name: row.original_name, count: 0 };
+  entry.count += 1;
+  entry.file_ok = fileOk;
+  entry.last_at = new Date().toISOString();
+  skips.photos.set(row.id, entry);
+  log("warn", "Display skipped a photo", {
+    photo: row.id,
+    name: row.original_name,
+    times_today: entry.count,
+    reason: fileOk ? "the display could not load it; the file is fine on the Pi" : "the file is missing on the Pi"
+  });
+  return { recorded: true };
+}
+
+function displaySkipSummary() {
+  const skips = currentSkips();
+  const photos = [...skips.photos.values()].sort((a, b) => b.last_at.localeCompare(a.last_at));
+  return {
+    date: skips.date,
+    photos: photos.length,
+    times: photos.reduce((sum, photo) => sum + photo.count, 0),
+    missing_on_pi: photos.filter((photo) => !photo.file_ok).length,
+    recent: photos.slice(0, 20)
+  };
+}
+
 function todayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: TIMEZONE,
@@ -1493,6 +1542,16 @@ async function handleRequest(req, res) {
     return sendJson(res, 200, { ok: true });
   }
 
+  if (url.pathname === "/api/display/photo-skips" && method === "POST") {
+    // The wall display is not paired, so this is open on the home network; it can only
+    // add a count against a photo that exists, and the Pi decides the reason itself.
+    const body = await readJson(req, 4 * 1024);
+    return sendJson(res, 200, await recordDisplaySkip(body.photo_id));
+  }
+  if (url.pathname === "/api/display/photo-skips" && method === "GET") {
+    requireAdmin(req);
+    return sendJson(res, 200, displaySkipSummary());
+  }
   if (url.pathname === "/api/immich/status" && method === "GET") {
     requireAdmin(req);
     return sendJson(res, 200, immich.status());
