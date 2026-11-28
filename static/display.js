@@ -595,8 +595,26 @@
     hideTimer: null,
     sceneCount: 0,
     aspects: new Map(),
+    // Photos that failed to load, by src, with when they failed. They are retried after a while.
+    broken: new Map(),
+    skips: 0,
     token: 0
   };
+
+  const BROKEN_RETRY_MS = 10 * 60_000;
+
+  function isBroken(src) {
+    const failedAt = frame.broken.get(src);
+    if (failedAt === undefined) return false;
+    if (Date.now() - failedAt < BROKEN_RETRY_MS) return true;
+    frame.broken.delete(src);
+    return false;
+  }
+
+  function markBroken(src) {
+    frame.broken.set(src, Date.now());
+    frame.aspects.delete(src);
+  }
 
   function photoSrc(photo) {
     return photo.url + (photo.demo ? "" : "?v=" + encodeURIComponent(photo.created_at || ""));
@@ -604,6 +622,7 @@
 
   function measure(photo) {
     const src = photoSrc(photo);
+    if (isBroken(src)) return Promise.resolve(null);
     if (frame.aspects.has(src)) return Promise.resolve(frame.aspects.get(src));
     return new Promise((resolve) => {
       const image = new Image();
@@ -613,7 +632,7 @@
         frame.aspects.set(src, aspect);
         resolve(aspect);
       };
-      image.onerror = () => resolve(null);
+      image.onerror = () => { markBroken(src); resolve(null); };
       image.src = src;
     });
   }
@@ -667,6 +686,10 @@
     const aspects = await Promise.all(candidates.map(measure));
     const shape = (aspect) => aspect === null ? "broken" : aspect < 0.9 ? "portrait" : "landscape";
     const shapes = aspects.map(shape);
+    // A collage must not include a photo that failed to load, so later tiles are checked too.
+    if (shapes.slice(1).includes("broken")) {
+      for (let i = 1; i < shapes.length; i += 1) if (shapes[i] === "broken") shapes[i] = "unknown";
+    }
     const wide = screen > 1.2;
     frame.sceneCount += 1;
     let layout = "single";
@@ -701,6 +724,25 @@
     return `<figure class="frame-tile${contain ? " contain" : ""}">${backdrop}<img class="frame-photo drift-${drift}" src="${src}" alt="${alt}">${caption}</figure>`;
   }
 
+  // Resolves once the image has loaded (or failed) and been decoded where the browser can.
+  function loaded(image) {
+    const ready = image.complete ? Promise.resolve() : new Promise((resolve) => {
+      image.addEventListener("load", resolve, { once: true });
+      image.addEventListener("error", resolve, { once: true });
+    });
+    return ready.then(() => image.naturalWidth ? image.decode?.().catch(() => {}) : undefined);
+  }
+
+  // Moves past a photo that will not load. If every photo fails, wait and try again
+  // instead of spinning through the album.
+  function skipScene() {
+    frame.skips += 1;
+    if (frame.skips <= Math.max(3, app.photos.length)) { showScene(1); return; }
+    frame.skips = 0;
+    frame.broken.clear();
+    frame.timer = window.setTimeout(() => showScene(1), sceneDuration());
+  }
+
   function sceneDuration() {
     return Math.max(8, Number(app.state?.settings?.slideshow_seconds) || 12) * 1000;
   }
@@ -720,7 +762,7 @@
     const scene = await planScene();
     if (token !== frame.token || !albumDialog.open) return;
     frame.cursor = (frame.cursor + scene.used) % Math.max(1, frame.order.length);
-    if (scene.layout === "skip") { showScene(1); return; }
+    if (scene.layout === "skip") { skipScene(); return; }
     frame.history.push(startCursor);
     if (frame.history.length > 50) frame.history.shift();
 
@@ -731,8 +773,22 @@
     layer.className = `frame-layer layout-${scene.layout}`;
     layer.style.setProperty("--scene-ms", `${duration + 2000}ms`);
     layer.innerHTML = tiles;
-    await Promise.all([...layer.querySelectorAll(".frame-photo")].map((image) => image.decode?.().catch(() => {})));
+    const images = [...layer.querySelectorAll(".frame-photo")];
+    await Promise.all(images.map((image) => loaded(image)));
     if (token !== frame.token || !albumDialog.open) return;
+    // A photo that loaded when measured can still fail here (removed from the Pi, a dropped
+    // connection, or the iPad running short of memory). Skip it rather than show a black tile.
+    const failed = images.filter((image) => !image.naturalWidth);
+    if (failed.length) {
+      failed.forEach((image) => markBroken(image.getAttribute("src")));
+      skipScene();
+      return;
+    }
+    frame.skips = 0;
+    images.forEach((image) => image.addEventListener("error", () => {
+      markBroken(image.getAttribute("src"));
+      if (token === frame.token && albumDialog.open) showScene(1);
+    }, { once: true }));
     frame.stage.append(layer);
     requestAnimationFrame(() => layer.classList.add("visible"));
     const previous = [...frame.stage.children].filter((child) => child !== layer);

@@ -584,7 +584,7 @@ body.display-page { position: fixed; inset: 0; width: 100%; height: 100%; min-he
 .frame-layer.layout-trio { grid-template: 1fr 1fr / 1.35fr 1fr; }
 .frame-layer.layout-trio .frame-tile:first-child { grid-row: 1 / span 2; }
 .frame-tile { position: relative; margin: 0; min-width: 0; min-height: 0; overflow: hidden; background: #0b0f14; }
-.frame-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: center; will-change: transform; animation: frame-drift var(--scene-ms, 14000ms) ease-in-out both; }
+.frame-photo { color: transparent; font-size: 0; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: center; will-change: transform; animation: frame-drift var(--scene-ms, 14000ms) ease-in-out both; }
 .frame-photo.drift-1 { transform-origin: 20% 30%; }
 .frame-photo.drift-2 { transform-origin: 80% 40%; animation-name: frame-drift-out; }
 .frame-photo.drift-3 { transform-origin: 50% 80%; }

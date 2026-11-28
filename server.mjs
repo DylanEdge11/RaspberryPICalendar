@@ -1380,7 +1380,11 @@ async function serveMedia(res, url) {
   const relative = match[1].toLowerCase() === "thumb" ? row.thumb_path : row.display_path;
   if (!relative) throw httpError(404, "Not found");
   const filePath = safeDataPath(relative);
-  const file = await fsp.readFile(filePath).catch(() => null);
+  const file = await fsp.readFile(filePath).catch((error) => {
+    // The database lists this photo but its file is gone or unreadable; the display will skip it.
+    log("warn", "Photo file could not be read", { photo: match[2], kind: match[1].toLowerCase(), error: error.code || error.message });
+    return null;
+  });
   if (!file) throw httpError(404, "Not found");
   res.writeHead(200, { ...SECURITY_HEADERS, "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" });
   res.end(file);
