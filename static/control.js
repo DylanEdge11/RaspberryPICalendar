@@ -259,6 +259,33 @@
     const payload = await requestJson("/api/photos");
     app.photos = Array.isArray(payload.photos) ? payload.photos : [];
     renderPhotos();
+    loadPhotoSkips();
+  }
+
+  // Photos the wall display could not load today, reported by the display to the Pi.
+  async function loadPhotoSkips() {
+    const element = document.getElementById("photoSkipStatus");
+    if (!element) return;
+    try {
+      const skips = await requestJson("/api/display/photo-skips");
+      if (!skips.photos) {
+        element.textContent = "No photos skipped on the display today.";
+        element.classList.remove("error");
+        return;
+      }
+      const names = skips.recent.slice(0, 5).map((photo) => photo.name).join(", ");
+      const more = skips.photos > 5 ? `, and ${skips.photos - 5} more` : "";
+      const missing = skips.missing_on_pi;
+      const why = !missing
+        ? "The files are fine on the Pi, so the display itself could not load them."
+        : missing === skips.photos
+          ? `${missing === 1 ? "Its file is" : "Their files are"} missing on the Pi.`
+          : `${missing} of them ${missing === 1 ? "is" : "are"} missing on the Pi; the others are fine on the Pi but the display could not load them.`;
+      element.textContent = `${skips.photos} photo${skips.photos === 1 ? "" : "s"} skipped on the display today (${skips.times} time${skips.times === 1 ? "" : "s"}): ${names}${more}. ${why}`;
+      element.classList.toggle("error", Boolean(skips.missing_on_pi));
+    } catch {
+      element.textContent = "";
+    }
   }
 
   function renderPhotos() {

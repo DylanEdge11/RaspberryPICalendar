@@ -224,7 +224,7 @@ a { color: inherit; text-decoration: none; }
 .quiet-time-grid .text-input { min-height: 37px; font-size: 0.76rem; }
 .settings-card .primary-button { min-height: 40px; font-size: 0.76rem; }
 .save-message { min-height: 17px; margin: 8px 0 0; color: #4a9384; font-size: 0.69rem; }
-.save-message.error { color: #c45350; }
+.save-message.error, .form-note.error { color: #c45350; }
 .photo-control-card, .google-card { min-height: 320px; }
 .upload-form { margin-top: 18px; }
 .upload-dropzone { min-height: 114px; display: grid; place-items: center; align-content: center; gap: 4px; border: 1px dashed #c8c8bf; border-radius: 14px; color: #60717a; background: #fbfaf5; cursor: pointer; text-align: center; }

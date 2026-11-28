@@ -333,6 +333,32 @@ test("shared photo processing accepts PNG, rejects duplicates, serves JPEG and r
   }
 });
 
+test("the display reports skipped photos and the phone sees why", async () => {
+  const sharp = (await import("sharp")).default;
+  const data = await sharp({ create: { width: 8, height: 6, channels: 3, background: "#654321" } }).png().toBuffer();
+  const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: "1234" }) });
+  const cookie = login.headers.get("set-cookie").split(";", 1)[0];
+  const form = new FormData();
+  form.append("photo", new Blob([data], { type: "image/png" }), "skipped-photo.png");
+  const { photo } = await (await fetch(`${baseUrl}/api/photos`, { method: "POST", headers: { Cookie: cookie }, body: form })).json();
+  const report = (photoId) => fetch(`${baseUrl}/api/display/photo-skips`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photo_id: photoId }) });
+  try {
+    assert.equal((await fetch(`${baseUrl}/api/display/photo-skips`)).status, 401);
+    assert.equal((await report("../etc/passwd")).status, 400);
+    assert.deepEqual(await (await report("photo_does_not_exist")).json(), { recorded: false });
+    assert.deepEqual(await (await report(photo.id)).json(), { recorded: true });
+    await report(photo.id);
+    const summary = await (await fetch(`${baseUrl}/api/display/photo-skips`, { headers: { Cookie: cookie } })).json();
+    assert.equal(summary.photos, 1);
+    assert.equal(summary.times, 2);
+    assert.equal(summary.missing_on_pi, 0);
+    assert.equal(summary.recent[0].name, "skipped-photo.png");
+    assert.equal(summary.recent[0].file_ok, true);
+  } finally {
+    await fetch(`${baseUrl}/api/photos/${photo.id}`, { method: "DELETE", headers: { Cookie: cookie } });
+  }
+});
+
 test("production mode does not fall back to demo events without a Google account", async () => {
   const productionDataDir = await mkdtemp(path.join(os.tmpdir(), "family-calendar-production-"));
   const port = 18580 + (process.pid % 500);

@@ -603,6 +603,18 @@
 
   const BROKEN_RETRY_MS = 10 * 60_000;
 
+  // Tells the Pi which photo could not be shown, so it appears in the log and on the phone.
+  function reportSkip(src) {
+    const match = /\/media\/display\/(photo_[a-z0-9_]+)\.jpg/i.exec(String(src || ""));
+    if (!match) return;
+    fetch("/api/display/photo-skips", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ photo_id: match[1] }),
+      keepalive: true
+    }).catch(() => {});
+  }
+
   function isBroken(src) {
     const failedAt = frame.broken.get(src);
     if (failedAt === undefined) return false;
@@ -614,6 +626,7 @@
   function markBroken(src) {
     frame.broken.set(src, Date.now());
     frame.aspects.delete(src);
+    reportSkip(src);
   }
 
   function photoSrc(photo) {
